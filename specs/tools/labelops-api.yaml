@@ -1,0 +1,525 @@
+# LabelOps Studio — API 接口契约
+# 版本: v1.0
+# 格式: OpenAPI 3.0 风格
+
+openapi: "3.0.0"
+info:
+  title: LabelOps Studio API
+  version: "1.0.0"
+  description: 面向数据团队的标注、复审、质检导出平台
+
+servers:
+  - url: /api
+
+# ─── 通用组件 ──────────────────────────────────────────────
+
+components:
+  parameters:
+    XUserRole:
+      name: X-User-Role
+      in: header
+      required: true
+      schema:
+        type: string
+        enum: [admin, annotator, reviewer]
+      description: Demo 级权限标识
+    XUsername:
+      name: X-Username
+      in: header
+      required: true
+      schema:
+        type: string
+      description: 当前用户名
+
+  schemas:
+    # ── 核心实体 ──
+    Dataset:
+      type: object
+      properties:
+        id:          { type: string, format: uuid }
+        name:        { type: string }
+        description: { type: string }
+        createdAt:   { type: string, format: date-time }
+        taskCount:   { type: integer, description: "计算字段" }
+      required: [id, name, description, createdAt, taskCount]
+
+    Task:
+      type: object
+      properties:
+        id:              { type: string, format: uuid }
+        datasetId:       { type: string }
+        input:           { type: string }
+        referenceAnswer: { type: string }
+        modelAnswer:     { type: string }
+        status:          { $ref: "#/components/schemas/TaskStatus" }
+        assignedTo:      { type: string }
+        createdAt:       { type: string, format: date-time }
+        updatedAt:       { type: string, format: date-time }
+      required: [id, datasetId, input, status, createdAt, updatedAt]
+
+    TaskStatus:
+      type: string
+      enum: [unlabeled, labeled, reviewed, rejected]
+
+    Annotation:
+      type: object
+      properties:
+        id:        { type: string, format: uuid }
+        taskId:    { type: string }
+        annotator: { type: string }
+        score:     { $ref: "#/components/schemas/Score" }
+        comment:   { type: string }
+        createdAt: { type: string, format: date-time }
+      required: [id, taskId, annotator, score, createdAt]
+
+    Score:
+      type: integer
+      enum: [-1, 0, 1]
+
+    Review:
+      type: object
+      properties:
+        id:        { type: string, format: uuid }
+        taskId:    { type: string }
+        reviewer:  { type: string }
+        decision:  { $ref: "#/components/schemas/ReviewDecision" }
+        comment:   { type: string }
+        createdAt: { type: string, format: date-time }
+      required: [id, taskId, reviewer, decision, createdAt]
+
+    ReviewDecision:
+      type: string
+      enum: [approve, reject, needs_fix]
+
+    # ── 复合类型 ──
+    TaskRow:
+      allOf:
+        - $ref: "#/components/schemas/Task"
+        - type: object
+          properties:
+            latestAnnotation: { $ref: "#/components/schemas/Annotation", nullable: true }
+            latestReview:   { $ref: "#/components/schemas/Review", nullable: true }
+
+    TaskDetail:
+      type: object
+      properties:
+        task:             { $ref: "#/components/schemas/Task" }
+        annotations:      { type: array, items: { $ref: "#/components/schemas/Annotation" } }
+        reviews:          { type: array, items: { $ref: "#/components/schemas/Review" } }
+        latestAnnotation: { $ref: "#/components/schemas/Annotation", nullable: true }
+        latestReview:     { $ref: "#/components/schemas/Review", nullable: true }
+      required: [task, annotations, reviews]
+
+    PaginatedTasks:
+      type: object
+      properties:
+        tasks:    { type: array, items: { $ref: "#/components/schemas/TaskRow" } }
+        total:    { type: integer }
+        page:     { type: integer }
+        pageSize: { type: integer }
+      required: [tasks, total, page, pageSize]
+
+    # ── 请求 body ──
+    CreateDatasetInput:
+      type: object
+      properties:
+        name:        { type: string, minLength: 1 }
+        description: { type: string }
+      required: [name]
+
+    SubmitAnnotationInput:
+      type: object
+      properties:
+        taskId:  { type: string }
+        score:   { $ref: "#/components/schemas/Score" }
+        comment: { type: string }
+      required: [taskId, score]
+      description: "annotator 从 X-Username 请求头读取，不在此 body 中"
+
+    SubmitAnnotationResponse:
+      type: object
+      properties:
+        annotation: { $ref: "#/components/schemas/Annotation" }
+        task:
+          type: object
+          properties:
+            id:        { type: string }
+            status:    { $ref: "#/components/schemas/TaskStatus" }
+            updatedAt: { type: string, format: date-time }
+          required: [id, status, updatedAt]
+      required: [annotation, task]
+
+    SubmitReviewInput:
+      type: object
+      properties:
+        taskId:   { type: string }
+        decision: { $ref: "#/components/schemas/ReviewDecision" }
+        comment:  { type: string }
+      required: [taskId, decision]
+      description: "reviewer 从 X-Username 请求头读取，不在此 body 中"
+
+    SubmitReviewResponse:
+      type: object
+      properties:
+        review: { $ref: "#/components/schemas/Review" }
+        task:
+          type: object
+          properties:
+            id:        { type: string }
+            status:    { $ref: "#/components/schemas/TaskStatus" }
+            updatedAt: { type: string, format: date-time }
+          required: [id, status, updatedAt]
+      required: [review, task]
+
+    ImportJsonlInput:
+      type: object
+      properties:
+        datasetId: { type: string }
+        jsonlText: { type: string }
+      required: [datasetId, jsonlText]
+
+    ImportResult:
+      type: object
+      properties:
+        imported: { type: integer }
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              line:    { type: integer }
+              message: { type: string }
+      required: [imported]
+
+    ApiError:
+      type: object
+      properties:
+        error:   { type: string }
+        details: { description: "可选的结构化信息" }
+      required: [error]
+
+    PlatformStats:
+      type: object
+      properties:
+        totalTasks:   { type: integer }
+        statusCounts:
+          type: object
+          properties:
+            unlabeled: { type: integer }
+            labeled:   { type: integer }
+            reviewed:  { type: integer }
+            rejected:  { type: integer }
+        averageScore: { type: number }
+        passRate:     { type: number, description: "(approve review 数 / review 总数) × 100" }
+        rejectRate:   { type: number, description: "(reject review 数 / review 总数) × 100" }
+        scoreCounts:
+          type: object
+          properties:
+            "-1": { type: integer }
+            "0":  { type: integer }
+            "1":  { type: integer }
+        annotatorCounts:
+          type: object
+          additionalProperties: { type: integer }
+      required: [totalTasks, statusCounts, averageScore, passRate, rejectRate, scoreCounts, annotatorCounts]
+
+# ─── 端点 ──────────────────────────────────────────────────
+
+paths:
+  # ── Dataset ──
+  /datasets:
+    get:
+      summary: 数据集列表
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Dataset"
+    post:
+      summary: 创建数据集（需身份认证）
+      parameters:
+        - $ref: "#/components/parameters/XUserRole"
+        - $ref: "#/components/parameters/XUsername"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateDatasetInput"
+      responses:
+        "201":
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Dataset"
+        "400":
+          description: 参数错误
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: 权限不足（仅 admin 可创建数据集）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  /datasets/{id}:
+    delete:
+      summary: 删除数据集（需身份认证。级联删除下属任务/标注/复审）
+      parameters:
+        - $ref: "#/components/parameters/XUserRole"
+        - $ref: "#/components/parameters/XUsername"
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204":
+          description: 删除成功
+        "403":
+          description: 权限不足（仅 admin 可删除数据集）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  # ── Task ──
+  /tasks:
+    get:
+      summary: 任务列表（筛选+分页）
+      parameters:
+        - name: datasetId
+          in: query
+          schema: { type: string }
+        - name: status
+          in: query
+          schema:
+            $ref: "#/components/schemas/TaskStatus"
+        - name: keyword
+          in: query
+          schema: { type: string }
+          description: "搜索 input / modelAnswer / annotation.comment"
+        - name: page
+          in: query
+          schema: { type: integer, default: 1, minimum: 1 }
+        - name: pageSize
+          in: query
+          schema: { type: integer, default: 20, maximum: 100 }
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginatedTasks"
+
+  /tasks/import-jsonl:
+    post:
+      summary: JSONL 导入（需身份认证）
+      parameters:
+        - $ref: "#/components/parameters/XUserRole"
+        - $ref: "#/components/parameters/XUsername"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ImportJsonlInput"
+      responses:
+        "201":
+          description: 全部成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImportResult"
+        "200":
+          description: 部分成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImportResult"
+        "400":
+          description: 全部失败或内容为空
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: 权限不足（仅 admin 可导入任务）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  /tasks/{id}:
+    get:
+      summary: 任务详情（含历史记录 + latest）
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskDetail"
+        "404":
+          description: 任务不存在
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  # ── Annotation ──
+  /annotations:
+    get:
+      summary: 查询标注记录
+      parameters:
+        - name: taskId
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Annotation"
+    post:
+      summary: 提交标注（需身份认证。annotator 从 X-Username 读取）
+      parameters:
+        - $ref: "#/components/parameters/XUserRole"
+        - $ref: "#/components/parameters/XUsername"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SubmitAnnotationInput"
+      responses:
+        "201":
+          description: 标注成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubmitAnnotationResponse"
+        "400":
+          description: 任务状态错误或参数非法
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: 权限不足（仅 annotator 和 admin 可提交标注）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  # ── Review ──
+  /reviews:
+    get:
+      summary: 查询复审记录
+      parameters:
+        - name: taskId
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Review"
+    post:
+      summary: 提交复审（需身份认证。reviewer 从 X-Username 读取）
+      parameters:
+        - $ref: "#/components/parameters/XUserRole"
+        - $ref: "#/components/parameters/XUsername"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SubmitReviewInput"
+      responses:
+        "201":
+          description: 复审成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubmitReviewResponse"
+        "400":
+          description: 任务状态错误或参数非法
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: 权限不足（仅 reviewer 和 admin 可提交复审）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  # ── Stats ──
+  /stats/dashboard:
+    get:
+      summary: 质检统计
+      parameters:
+        - name: datasetId
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformStats"
+
+  # ── Export ──
+  /exports/reviewed-jsonl:
+    get:
+      summary: 导出 reviewed 数据为 JSONL（仅 admin）
+      parameters:
+        - $ref: "#/components/parameters/XUserRole"
+        - $ref: "#/components/parameters/XUsername"
+        - name: datasetId
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 成功
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+                example: 'attachment; filename="labelops-ds-cx-reviewed.jsonl"'
+          content:
+            application/x-ndjson:
+              schema:
+                type: string
+                description: "每行一个 JSON 对象"
+        "403":
+          description: 权限不足（仅 admin 可导出数据）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"

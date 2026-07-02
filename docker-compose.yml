@@ -1,0 +1,30 @@
+name: labelops-studio
+
+services:
+  app:
+    container_name: labelops-studio-app
+    image: labelops-studio:1.0
+    build:
+      context: .
+      args:
+        VITE_LABEL_OPS_API_URL: /api
+        VITE_USE_MOCK: "false"
+    ports:
+      - "3000:3000"
+    environment:
+      - DATABASE_URL=file:/app/backend/data/labelops.db
+      - PORT=3000
+      - NODE_ENV=production
+    volumes:
+      - labelops-data:/app/backend/data
+    restart: unless-stopped
+    init: true
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:3000/api/datasets || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  labelops-data:

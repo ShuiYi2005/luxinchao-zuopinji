@@ -1,0 +1,87 @@
+// LabelOps Studio — Prisma 数据模型
+// 版本: v1.0
+//
+// 规范说明:
+// - SQLite 不支持枚举，status/decision 用 String 存，
+//   合法取值由 Zod schema 和 service 层确保
+// - score 为 Int，取值 -1/0/1，由 Zod 校验
+// - 所有级联删除由 Prisma onDelete: Cascade 保证
+// - composite indexes 按最频繁查询模式设计
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Dataset ──────────────────────────────────────────────
+
+model Dataset {
+  id          String   @id @default(uuid())
+  name        String
+  description String   @default("")
+  createdAt   DateTime @default(now())
+
+  tasks Task[]
+
+  @@map("datasets")
+}
+
+// ─── Task ─────────────────────────────────────────────────
+
+model Task {
+  id              String   @id @default(uuid())
+  datasetId       String
+  input           String
+  referenceAnswer String   @default("")
+  modelAnswer     String   @default("")
+  status          String   @default("unlabeled")
+  // 合法值: "unlabeled" | "labeled" | "reviewed" | "rejected"
+  assignedTo      String   @default("")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  dataset     Dataset      @relation(fields: [datasetId], references: [id], onDelete: Cascade)
+  annotations Annotation[]
+  reviews     Review[]
+
+  @@index([datasetId, status])  // 按数据集+状态筛选
+  @@map("tasks")
+}
+
+// ─── Annotation ───────────────────────────────────────────
+
+model Annotation {
+  id        String   @id @default(uuid())
+  taskId    String
+  annotator String
+  score     Int
+  // 合法值: -1 | 0 | 1
+  comment   String   @default("")
+  createdAt DateTime @default(now())
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([taskId, createdAt])  // 按任务查标注历史
+  @@map("annotations")
+}
+
+// ─── Review ───────────────────────────────────────────────
+
+model Review {
+  id        String   @id @default(uuid())
+  taskId    String
+  reviewer  String
+  decision  String
+  // 合法值: "approve" | "reject" | "needs_fix"
+  comment   String   @default("")
+  createdAt DateTime @default(now())
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([taskId, createdAt])  // 按任务查复审历史
+  @@map("reviews")
+}
